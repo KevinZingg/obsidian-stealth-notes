@@ -1,0 +1,9 @@
+{
+  "id": "stealth-notes",
+  "name": "Stealth Notes",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "A stealthy study companion that blends into your notes.",
+  "author": "KevinZingg",
+  "isDesktopOnly": true
+}
