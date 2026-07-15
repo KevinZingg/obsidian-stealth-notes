@@ -1,6 +1,17 @@
 import { spawn, ChildProcess } from "child_process";
 import { EventEmitter } from "events";
+import * as fs from "fs";
+import * as os from "os";
 import { DEFAULT_SYSTEM_PROMPT, StealthNotesSettings } from "./types";
+
+function candidateDirs(): string[] {
+	return [
+		`${os.homedir()}/.local/bin`,
+		"/usr/local/bin",
+		"/opt/homebrew/bin",
+		`${os.homedir()}/.npm-global/bin`,
+	];
+}
 
 export class ClaudeBridge extends EventEmitter {
 	private process: ChildProcess | null = null;
@@ -11,6 +22,21 @@ export class ClaudeBridge extends EventEmitter {
 		super();
 		this.settings = settings;
 		this.vaultPath = vaultPath;
+	}
+
+	private resolveClaudePath(): string {
+		const configured = this.settings.claudePath;
+
+		if (configured && configured.startsWith("/") && fs.existsSync(configured)) {
+			return configured;
+		}
+
+		for (const dir of candidateDirs()) {
+			const candidate = `${dir}/claude`;
+			if (fs.existsSync(candidate)) return candidate;
+		}
+
+		return configured || "claude";
 	}
 
 	send(prompt: string, claudeSessionId?: string | null): void {
@@ -45,11 +71,18 @@ export class ClaudeBridge extends EventEmitter {
 
 		const cwd = this.settings.workingDirectory || this.vaultPath;
 
-		this.process = spawn(this.settings.claudePath || "claude", args, {
+		const resolvedPath = this.resolveClaudePath();
+
+		this.process = spawn(resolvedPath, args, {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
+			env: {
+				...process.env,
+				PATH: [...candidateDirs(), process.env.PATH].filter(Boolean).join(":"),
+			},
 		});
 
+		let failed = false;
 		let buffer = "";
 
 		this.process.stdout?.on("data", (data: Buffer) => {
@@ -90,7 +123,15 @@ export class ClaudeBridge extends EventEmitter {
 			this.emit("error", new Error(msg));
 		});
 
+		this.process.on("error", (err: Error) => {
+			failed = true;
+			this.process = null;
+			this.emit("error", new Error(`Failed to start Claude CLI (${resolvedPath}): ${err.message}`));
+			this.emit("done");
+		});
+
 		this.process.on("close", () => {
+			if (failed) return;
 			this.process = null;
 			this.emit("done");
 		});
